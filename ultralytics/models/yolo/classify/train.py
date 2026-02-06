@@ -7,10 +7,10 @@ from typing import Any
 
 import torch
 
-from ultralytics.data import ClassificationDataset, build_dataloader
+from ultralytics.data import ClassificationDataset, DualClassificationDataset, build_dataloader
 from ultralytics.engine.trainer import BaseTrainer
 from ultralytics.models import yolo
-from ultralytics.nn.tasks import ClassificationModel
+from ultralytics.nn.tasks import ClassificationModel, DualBranchClassificationModel
 from ultralytics.utils import DEFAULT_CFG, LOGGER, RANK
 from ultralytics.utils.plotting import plot_images
 from ultralytics.utils.torch_utils import is_parallel, torch_distributed_zero_first
@@ -79,7 +79,8 @@ class ClassificationTrainer(BaseTrainer):
         Returns:
             (ClassificationModel): Configured PyTorch model for classification.
         """
-        model = ClassificationModel(cfg, nc=self.data["nc"], ch=self.data["channels"], verbose=verbose and RANK == -1)
+        model_cls = DualBranchClassificationModel if self.data.get("dual") else ClassificationModel
+        model = model_cls(cfg, nc=self.data["nc"], ch=self.data["channels"], verbose=verbose and RANK == -1)
         if weights:
             model.load(weights)
 
@@ -121,6 +122,9 @@ class ClassificationTrainer(BaseTrainer):
         Returns:
             (ClassificationDataset): Dataset for the specified mode.
         """
+        if self.data.get("dual"):
+            path_a, path_b = img_path
+            return DualClassificationDataset(root_a=path_a, root_b=path_b, args=self.args, augment=mode == "train", prefix=mode)
         return ClassificationDataset(root=img_path, args=self.args, augment=mode == "train", prefix=mode)
 
     def get_dataloader(self, dataset_path: str, batch_size: int = 16, rank: int = 0, mode: str = "train"):
@@ -140,29 +144,44 @@ class ClassificationTrainer(BaseTrainer):
 
         # Filter out samples with class indices >= nc (prevents CUDA assertion errors)
         nc = self.data.get("nc", 0)
-        dataset_nc = len(dataset.base.classes)
-        if nc and dataset_nc > nc:
-            extra_classes = dataset.base.classes[nc:]
-            original_count = len(dataset.samples)
-            dataset.samples = [s for s in dataset.samples if s[1] < nc]
-            skipped = original_count - len(dataset.samples)
-            LOGGER.warning(
-                f"{mode} split has {dataset_nc} classes but model expects {nc}. "
-                f"Skipping {skipped} samples from extra classes: {extra_classes}"
-            )
+        base = getattr(dataset, "base", None)
+        if base is not None:
+            dataset_nc = len(base.classes)
+            if nc and dataset_nc > nc:
+                extra_classes = base.classes[nc:]
+                original_count = len(dataset.samples)
+                dataset.samples = [s for s in dataset.samples if s[1] < nc]
+                skipped = original_count - len(dataset.samples)
+                LOGGER.warning(
+                    f"{mode} split has {dataset_nc} classes but model expects {nc}. "
+                    f"Skipping {skipped} samples from extra classes: {extra_classes}"
+                )
 
         loader = build_dataloader(dataset, batch_size, self.args.workers, rank=rank, drop_last=self.args.compile)
         # Attach inference transforms
         if mode != "train":
-            if is_parallel(self.model):
-                self.model.module.transforms = loader.dataset.torch_transforms
+            if self.data.get("dual"):
+                if is_parallel(self.model):
+                    self.model.module.transforms_a = loader.dataset.torch_transforms_a
+                    self.model.module.transforms_b = loader.dataset.torch_transforms_b
+                else:
+                    self.model.transforms_a = loader.dataset.torch_transforms_a
+                    self.model.transforms_b = loader.dataset.torch_transforms_b
             else:
-                self.model.transforms = loader.dataset.torch_transforms
+                if is_parallel(self.model):
+                    self.model.module.transforms = loader.dataset.torch_transforms
+                else:
+                    self.model.transforms = loader.dataset.torch_transforms
         return loader
 
     def preprocess_batch(self, batch: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         """Preprocess a batch of images and classes."""
-        batch["img"] = batch["img"].to(self.device, non_blocking=self.device.type == "cuda")
+        if self.data.get("dual"):
+            batch["img_a"] = batch["img_a"].to(self.device, non_blocking=self.device.type == "cuda")
+            batch["img_b"] = batch["img_b"].to(self.device, non_blocking=self.device.type == "cuda")
+            batch["img"] = (batch["img_a"], batch["img_b"])
+        else:
+            batch["img"] = batch["img"].to(self.device, non_blocking=self.device.type == "cuda")
         batch["cls"] = batch["cls"].to(self.device, non_blocking=self.device.type == "cuda")
         return batch
 

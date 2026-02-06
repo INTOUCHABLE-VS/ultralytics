@@ -26,7 +26,7 @@ from torch import nn, optim
 
 from ultralytics import __version__
 from ultralytics.cfg import get_cfg, get_save_dir
-from ultralytics.data.utils import check_cls_dataset, check_det_dataset
+from ultralytics.data.utils import check_cls_dataset, check_det_dataset, check_dual_cls_dataset
 from ultralytics.nn.tasks import load_checkpoint
 from ultralytics.optim import MuSGD
 from ultralytics.utils import (
@@ -455,6 +455,7 @@ class BaseTrainer:
                 # Log
                 if RANK in {-1, 0}:
                     loss_length = self.tloss.shape[0] if len(self.tloss.shape) else 1
+                    img_shape = batch["img"][0].shape if isinstance(batch["img"], (tuple, list)) else batch["img"].shape
                     pbar.set_description(
                         ("%11s" * 2 + "%11.4g" * (2 + loss_length))
                         % (
@@ -462,7 +463,7 @@ class BaseTrainer:
                             f"{self._get_memory():.3g}G",  # (GB) GPU memory util
                             *(self.tloss if loss_length > 1 else torch.unsqueeze(self.tloss, 0)),  # losses
                             batch["cls"].shape[0],  # batch size, i.e. 8
-                            batch["img"].shape[-1],  # imgsz, i.e 640
+                            img_shape[-1],  # imgsz, i.e 640
                         )
                     )
                     self.run_callbacks("on_batch_end")
@@ -650,7 +651,14 @@ class BaseTrainer:
 
             # Task-specific dataset checking
             if self.args.task == "classify":
-                data = check_cls_dataset(self.args.data)
+                if str(self.args.data).rsplit(".", 1)[-1] in {"yaml", "yml"}:
+                    data_dict = YAML.load(self.args.data)
+                    if {"train_a", "train_b"}.issubset(data_dict):
+                        data = check_dual_cls_dataset(self.args.data)
+                    else:
+                        raise ValueError("Classification YAML must define train_a/train_b for dual-branch datasets.")
+                else:
+                    data = check_cls_dataset(self.args.data)
             elif str(self.args.data).rsplit(".", 1)[-1] in {"yaml", "yml"} or self.args.task in {
                 "detect",
                 "segment",

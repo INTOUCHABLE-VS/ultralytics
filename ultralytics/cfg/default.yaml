@@ -14,6 +14,8 @@ time: # (float, optional) max hours to train; overrides epochs if set
 patience: 100 # (int) early stop after N epochs without val improvement
 batch: 16 # (int) batch size; use -1 for AutoBatch
 imgsz: 640 # (int | list) train/val use int (square); predict/export may use [h,w]
+imgsz_a: # (int | None) dual-branch classification input size for branch A
+imgsz_b: # (int | None) dual-branch classification input size for branch B
 save: True # (bool) save train checkpoints and predict results
 save_period: -1 # (int) save checkpoint every N epochs; disabled if < 1
 cache: False # (bool | str) cache images in RAM (True/'ram') or on 'disk' to speed dataloading; False disables
@@ -60,6 +62,8 @@ end2end: # (bool, optional) whether to use end2end head(YOLO26, YOLOv10) for pre
 
 # Predict settings -----------------------------------------------------------------------------------------------------
 source: # (str, optional) path/dir/URL/stream for images or videos; e.g. 'ultralytics/assets' or '0' for webcam
+source_a: # (str, optional) dual-branch classification source for branch A
+source_b: # (str, optional) dual-branch classification source for branch B
 vid_stride: 1 # (int) read every Nth frame for video sources
 stream_buffer: False # (bool) True buffers all frames; False keeps the most recent frame for low-latency streams
 visualize: False # (bool) visualize model features (predict) or TP/FP/FN confusion (val)

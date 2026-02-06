@@ -832,3 +832,122 @@ class ClassificationDataset:
             x["msgs"] = msgs  # warnings
             save_dataset_cache_file(self.prefix, path, x, DATASET_CACHE_VERSION)
             return samples
+
+
+class DualClassificationDataset:
+    """Dataset class for dual-branch image classification with paired inputs.
+
+    This dataset expects two classification roots (A and B) with identical class folder structure and matching filenames
+    per sample. Each item returns paired images and a shared class label.
+    """
+
+    def __init__(self, root_a: str, root_b: str, args, augment: bool = False, prefix: str = ""):
+        """Initialize dual-branch classification dataset.
+
+        Args:
+            root_a (str): Path to modality A root directory (ImageFolder layout).
+            root_b (str): Path to modality B root directory (ImageFolder layout).
+            args (Namespace): Configuration with augmentation/image size settings.
+            augment (bool): Whether to apply augmentations.
+            prefix (str): Prefix for logging.
+        """
+        import torchvision  # scope for faster 'import ultralytics'
+
+        self.prefix = colorstr(f"{prefix}: ") if prefix else ""
+        self.root_a = Path(root_a)
+        self.root_b = Path(root_b)
+        if TORCHVISION_0_18:
+            self.base_a = torchvision.datasets.ImageFolder(root=root_a, allow_empty=True)
+            self.base_b = torchvision.datasets.ImageFolder(root=root_b, allow_empty=True)
+        else:
+            self.base_a = torchvision.datasets.ImageFolder(root=root_a)
+            self.base_b = torchvision.datasets.ImageFolder(root=root_b)
+        self.base = self.base_a
+
+        if self.base_a.classes != self.base_b.classes:
+            raise ValueError(
+                f"{self.prefix}Class folders mismatch between '{root_a}' and '{root_b}': "
+                f"{self.base_a.classes} vs {self.base_b.classes}"
+            )
+
+        self.samples = self._pair_samples()
+        if not self.samples:
+            raise FileNotFoundError(
+                f"{self.prefix}No paired samples found between '{root_a}' and '{root_b}'."
+            )
+
+        imgsz_a = args.imgsz_a or args.imgsz
+        imgsz_b = args.imgsz_b or args.imgsz
+        scale = (1.0 - args.scale, 1.0)  # (0.08, 1.0)
+        self.torch_transforms_a = (
+            classify_augmentations(
+                size=imgsz_a,
+                scale=scale,
+                hflip=args.fliplr,
+                vflip=args.flipud,
+                erasing=args.erasing,
+                auto_augment=args.auto_augment,
+                hsv_h=args.hsv_h,
+                hsv_s=args.hsv_s,
+                hsv_v=args.hsv_v,
+            )
+            if augment
+            else classify_transforms(size=imgsz_a)
+        )
+        self.torch_transforms_b = (
+            classify_augmentations(
+                size=imgsz_b,
+                scale=scale,
+                hflip=args.fliplr,
+                vflip=args.flipud,
+                erasing=args.erasing,
+                auto_augment=args.auto_augment,
+                hsv_h=args.hsv_h,
+                hsv_s=args.hsv_s,
+                hsv_v=args.hsv_v,
+            )
+            if augment
+            else classify_transforms(size=imgsz_b)
+        )
+
+    def _pair_samples(self) -> list[tuple[str, str, int]]:
+        """Pair samples across modalities based on relative path."""
+        samples_a = {Path(p).relative_to(self.root_a).as_posix(): (p, cls) for p, cls in self.base_a.samples}
+        samples_b = {Path(p).relative_to(self.root_b).as_posix(): (p, cls) for p, cls in self.base_b.samples}
+
+        paired = []
+        missing = 0
+        for rel, (path_a, cls_a) in samples_a.items():
+            match = samples_b.get(rel)
+            if match is None:
+                missing += 1
+                continue
+            path_b, cls_b = match
+            if cls_a != cls_b:
+                raise ValueError(
+                    f"{self.prefix}Label mismatch for '{rel}': {cls_a} (A) vs {cls_b} (B)."
+                )
+            paired.append((path_a, path_b, cls_a))
+
+        if missing:
+            LOGGER.warning(f"{self.prefix}{missing} samples missing in modality B were skipped.")
+        return paired
+
+    def __getitem__(self, i: int) -> dict:
+        """Return a paired sample for dual-branch classification."""
+        path_a, path_b, cls = self.samples[i]
+        im_a = cv2.imread(path_a)
+        im_b = cv2.imread(path_b)
+        if im_a is None or im_b is None:
+            raise FileNotFoundError(f"{self.prefix}Failed to read '{path_a}' or '{path_b}'.")
+        im_a = Image.fromarray(cv2.cvtColor(im_a, cv2.COLOR_BGR2RGB))
+        im_b = Image.fromarray(cv2.cvtColor(im_b, cv2.COLOR_BGR2RGB))
+        return {
+            "img_a": self.torch_transforms_a(im_a),
+            "img_b": self.torch_transforms_b(im_b),
+            "cls": cls,
+        }
+
+    def __len__(self) -> int:
+        """Return total number of paired samples."""
+        return len(self.samples)

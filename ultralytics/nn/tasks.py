@@ -709,6 +709,64 @@ class ClassificationModel(BaseModel):
         return v8ClassificationLoss()
 
 
+class DualBranchClassificationModel(BaseModel):
+    """Dual-branch YOLO classification model with feature fusion head."""
+
+    dual = True
+
+    def __init__(self, cfg="yolo26n-cls.yaml", ch=3, nc=None, verbose=True):
+        """Initialize dual-branch classification model."""
+        super().__init__()
+        self.yaml = cfg if isinstance(cfg, dict) else yaml_model_load(cfg)
+        self.yaml["channels"] = self.yaml.get("channels", ch)
+        if nc and nc != self.yaml.get("nc"):
+            LOGGER.info(f"Overriding model.yaml nc={self.yaml.get('nc')} with nc={nc}")
+            self.yaml["nc"] = nc
+        elif not nc and not self.yaml.get("nc", None):
+            raise ValueError("nc not specified. Must specify nc in model.yaml or function arguments.")
+
+        self.backbone_a, c1_a = self._build_branch(ch, verbose)
+        self.backbone_b, c1_b = self._build_branch(ch, verbose)
+        self.fusion_head = Classify(c1_a + c1_b, self.yaml["nc"])
+        self.names = {i: f"{i}" for i in range(self.yaml["nc"])}
+        self.ch = ch
+        self.stride = torch.Tensor([1])
+        self.info()
+
+    def _build_branch(self, ch: int, verbose: bool):
+        """Build a single classification branch and return its backbone and output channels."""
+        branch = ClassificationModel(self.yaml, ch=ch, nc=self.yaml["nc"], verbose=verbose)
+        head = branch.model[-1]
+        c1 = head.conv.conv.in_channels
+        backbone = torch.nn.Sequential(*branch.model[:-1])
+        return backbone, c1
+
+    def predict(self, x, profile=False, visualize=False, augment=False, embed=None):
+        """Forward pass for dual inputs."""
+        if isinstance(x, dict):
+            x_a, x_b = x["img_a"], x["img_b"]
+        elif isinstance(x, (list, tuple)) and len(x) == 2:
+            x_a, x_b = x
+        else:
+            raise ValueError("DualBranchClassificationModel expects a tuple (img_a, img_b) or dict with img_a/img_b.")
+
+        f_a = self.backbone_a(x_a)
+        f_b = self.backbone_b(x_b)
+        return self.fusion_head([f_a, f_b])
+
+    def loss(self, batch, preds=None):
+        """Compute loss for dual-branch classification."""
+        if getattr(self, "criterion", None) is None:
+            self.criterion = self.init_criterion()
+        if preds is None:
+            preds = self.predict((batch["img_a"], batch["img_b"]))
+        return self.criterion(preds, batch)
+
+    def init_criterion(self):
+        """Initialize classification loss."""
+        return v8ClassificationLoss()
+
+
 class RTDETRDetectionModel(DetectionModel):
     """RTDETR (Real-time DEtection and Tracking using Transformers) Detection Model class.
 
