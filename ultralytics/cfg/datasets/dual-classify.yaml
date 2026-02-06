@@ -1,0 +1,16 @@
+# Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
+
+# Dual-branch classification dataset format (paired modalities)
+# Each modality uses ImageFolder layout with identical class folders and filenames.
+
+train_a: path/to/train/a
+train_b: path/to/train/b
+val_a: path/to/val/a
+val_b: path/to/val/b
+test_a: path/to/test/a
+test_b: path/to/test/b
+
+# optional class names
+# names:
+#   0: class0
+#   1: class1

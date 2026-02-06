@@ -21,6 +21,7 @@ from ultralytics.data.dataset import GroundingDataset, YOLODataset, YOLOMultiMod
 from ultralytics.data.loaders import (
     LOADERS,
     LoadImagesAndVideos,
+    LoadPairedImages,
     LoadPilAndNumpy,
     LoadScreenshots,
     LoadStreams,
@@ -434,4 +435,17 @@ def load_inference_source(
     # Attach source types to the dataset
     setattr(dataset, "source_type", source_type)
 
+    return dataset
+
+
+def load_paired_inference_source(
+    source_a: str | Path,
+    source_b: str | Path,
+    batch: int = 1,
+    channels_a: int = 3,
+    channels_b: int = 3,
+):
+    """Load a paired inference source for dual-branch classification."""
+    dataset = LoadPairedImages(source_a, source_b, batch=batch, channels_a=channels_a, channels_b=channels_b)
+    setattr(dataset, "source_type", SourceTypes(from_img=True))
     return dataset

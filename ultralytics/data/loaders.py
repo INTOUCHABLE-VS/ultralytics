@@ -468,6 +468,75 @@ class LoadImagesAndVideos:
 
         return paths, imgs, info
 
+
+class LoadPairedImages:
+    """Load paired images from two sources for dual-branch classification inference."""
+
+    def __init__(self, path_a: str | Path, path_b: str | Path, batch: int = 1, channels_a: int = 3, channels_b: int = 3):
+        """Initialize paired image loader."""
+        self.files_a = self._gather_files(path_a)
+        self.files_b = self._gather_files(path_b)
+        pairs = self._pair_files(self.files_a, self.files_b)
+        if not pairs:
+            raise FileNotFoundError(f"No paired images found between {path_a} and {path_b}.")
+        self.pairs = pairs
+        self.nf = len(self.pairs)
+        self.bs = batch
+        self.count = 0
+        self.mode = "image"
+        self.cv2_flag_a = cv2.IMREAD_GRAYSCALE if channels_a == 1 else cv2.IMREAD_COLOR
+        self.cv2_flag_b = cv2.IMREAD_GRAYSCALE if channels_b == 1 else cv2.IMREAD_COLOR
+
+    @staticmethod
+    def _gather_files(path: str | Path) -> dict[str, str]:
+        """Gather image files and return mapping of relative path -> absolute path."""
+        path = Path(path)
+        if path.is_dir():
+            files = [p for p in path.rglob("*.*") if p.suffix[1:].lower() in IMG_FORMATS]
+            return {p.relative_to(path).as_posix(): str(p) for p in sorted(files)}
+        if path.is_file():
+            return {path.name: str(path)}
+        raise FileNotFoundError(f"{path} does not exist")
+
+    @staticmethod
+    def _pair_files(files_a: dict[str, str], files_b: dict[str, str]) -> list[tuple[str, str]]:
+        """Pair files by relative path across modalities."""
+        paired = []
+        for rel, path_a in files_a.items():
+            path_b = files_b.get(rel)
+            if path_b is not None:
+                paired.append((path_a, path_b))
+        return paired
+
+    def __iter__(self):
+        """Iterate through paired image files."""
+        self.count = 0
+        return self
+
+    def __next__(self) -> tuple[list[tuple[str, str]], list[tuple[np.ndarray, np.ndarray]], list[str]]:
+        """Return the next batch of paired images."""
+        paths, imgs, info = [], [], []
+        while len(imgs) < self.bs:
+            if self.count >= self.nf:
+                if imgs:
+                    return paths, imgs, info
+                raise StopIteration
+
+            path_a, path_b = self.pairs[self.count]
+            im_a = cv2.imread(path_a, self.cv2_flag_a)
+            im_b = cv2.imread(path_b, self.cv2_flag_b)
+            if im_a is None or im_b is None:
+                raise FileNotFoundError(f"Failed to read {path_a} or {path_b}.")
+            paths.append((path_a, path_b))
+            imgs.append((im_a, im_b))
+            info.append("")
+            self.count += 1
+        return paths, imgs, info
+
+    def __len__(self) -> int:
+        """Return the number of batches."""
+        return math.ceil(self.nf / self.bs)
+
     def _new_video(self, path: str):
         """Create a new video capture object for the given path and initialize video-related attributes."""
         self.frame = 0

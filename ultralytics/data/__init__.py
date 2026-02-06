@@ -1,9 +1,10 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
 
 from .base import BaseDataset
-from .build import build_dataloader, build_grounding, build_yolo_dataset, load_inference_source
+from .build import build_dataloader, build_grounding, build_yolo_dataset, load_inference_source, load_paired_inference_source
 from .dataset import (
     ClassificationDataset,
+    DualClassificationDataset,
     GroundingDataset,
     SemanticDataset,
     YOLOConcatDataset,
@@ -14,6 +15,7 @@ from .dataset import (
 __all__ = (
     "BaseDataset",
     "ClassificationDataset",
+    "DualClassificationDataset",
     "GroundingDataset",
     "SemanticDataset",
     "YOLOConcatDataset",
@@ -23,4 +25,5 @@ __all__ = (
     "build_grounding",
     "build_yolo_dataset",
     "load_inference_source",
+    "load_paired_inference_source",
 )

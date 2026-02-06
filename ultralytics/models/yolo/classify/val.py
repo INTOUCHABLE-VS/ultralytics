@@ -8,7 +8,7 @@ from typing import Any
 import torch
 import torch.distributed as dist
 
-from ultralytics.data import ClassificationDataset, build_dataloader
+from ultralytics.data import ClassificationDataset, DualClassificationDataset, build_dataloader
 from ultralytics.engine.validator import BaseValidator
 from ultralytics.utils import LOGGER, RANK
 from ultralytics.utils.metrics import ClassifyMetrics, ConfusionMatrix
@@ -82,8 +82,19 @@ class ClassificationValidator(BaseValidator):
 
     def preprocess(self, batch: dict[str, Any]) -> dict[str, Any]:
         """Preprocess input batch by moving data to device and converting to appropriate dtype."""
-        batch["img"] = batch["img"].to(self.device, non_blocking=self.device.type == "cuda")
-        batch["img"] = batch["img"].half() if self.args.half else batch["img"].float()
+        if "img_a" in batch and "img_b" in batch:
+            batch["img_a"] = batch["img_a"].to(self.device, non_blocking=self.device.type == "cuda")
+            batch["img_b"] = batch["img_b"].to(self.device, non_blocking=self.device.type == "cuda")
+            if self.args.half:
+                batch["img_a"] = batch["img_a"].half()
+                batch["img_b"] = batch["img_b"].half()
+            else:
+                batch["img_a"] = batch["img_a"].float()
+                batch["img_b"] = batch["img_b"].float()
+            batch["img"] = (batch["img_a"], batch["img_b"])
+        else:
+            batch["img"] = batch["img"].to(self.device, non_blocking=self.device.type == "cuda")
+            batch["img"] = batch["img"].half() if self.args.half else batch["img"].float()
         batch["cls"] = batch["cls"].to(self.device, non_blocking=self.device.type == "cuda")
         return batch
 
@@ -146,8 +157,11 @@ class ClassificationValidator(BaseValidator):
             dist.gather_object(self.pred, None, dst=0)
             dist.gather_object(self.targets, None, dst=0)
 
-    def build_dataset(self, img_path: str) -> ClassificationDataset:
+    def build_dataset(self, img_path: str | tuple[str, str]) -> ClassificationDataset:
         """Create a ClassificationDataset instance for validation."""
+        if isinstance(img_path, (tuple, list)):
+            path_a, path_b = img_path
+            return DualClassificationDataset(root_a=path_a, root_b=path_b, args=self.args, augment=False, prefix=self.args.split)
         return ClassificationDataset(root=img_path, args=self.args, augment=False, prefix=self.args.split)
 
     def get_dataloader(self, dataset_path: Path | str, batch_size: int) -> torch.utils.data.DataLoader:
@@ -180,6 +194,8 @@ class ClassificationValidator(BaseValidator):
             >>> batch = {"img": torch.rand(16, 3, 224, 224), "cls": torch.randint(0, 10, (16,))}
             >>> validator.plot_val_samples(batch, 0)
         """
+        if "img" not in batch and "img_b" in batch:
+            batch["img"] = batch["img_b"]
         batch["batch_idx"] = torch.arange(batch["img"].shape[0])  # add batch index for plotting
         plot_images(
             labels=batch,

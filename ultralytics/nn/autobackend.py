@@ -685,6 +685,7 @@ class AutoBackend(nn.Module):
         names = check_class_names(names)
 
         self.__dict__.update(locals())  # assign all variables to self
+        self.dual = getattr(self.model, "dual", False)
 
     def forward(
         self,
@@ -706,6 +707,10 @@ class AutoBackend(nn.Module):
         Returns:
             (torch.Tensor | list[torch.Tensor]): The raw output tensor(s) from the model.
         """
+        if isinstance(im, (list, tuple)) and len(im) == 2:
+            if self.pt or self.nn_module:
+                return self.model(im, augment=augment, visualize=visualize, embed=embed, **kwargs)
+            raise TypeError("Dual-branch inputs are only supported for PyTorch models.")
         _b, _ch, h, w = im.shape  # batch, channel, height, width
         if self.fp16 and im.dtype != torch.float16:
             im = im.half()  # to FP16
@@ -939,7 +944,12 @@ class AutoBackend(nn.Module):
         """
         warmup_types = self.pt, self.jit, self.onnx, self.engine, self.saved_model, self.pb, self.triton, self.nn_module
         if any(warmup_types) and (self.device.type != "cpu" or self.triton):
-            im = torch.empty(*imgsz, dtype=torch.half if self.fp16 else torch.float, device=self.device)  # input
+            if isinstance(imgsz[0], (tuple, list)):
+                im_a = torch.empty(*imgsz[0], dtype=torch.half if self.fp16 else torch.float, device=self.device)
+                im_b = torch.empty(*imgsz[1], dtype=torch.half if self.fp16 else torch.float, device=self.device)
+                im = (im_a, im_b)
+            else:
+                im = torch.empty(*imgsz, dtype=torch.half if self.fp16 else torch.float, device=self.device)  # input
             for _ in range(2 if self.jit else 1):
                 self.forward(im)  # warmup model
                 warmup_boxes = torch.rand(1, 84, 16, device=self.device)  # 16 boxes works best empirically

@@ -573,6 +573,64 @@ def check_cls_dataset(dataset: str | Path, split: str = "") -> dict[str, Any]:
     return {"train": train_set, "val": val_set, "test": test_set, "nc": nc, "names": names, "channels": 3}
 
 
+def check_dual_cls_dataset(dataset: str | Path) -> dict[str, Any]:
+    """Check a dual-branch classification dataset described by a YAML file."""
+    dataset = Path(dataset)
+    yaml_file = check_file(dataset)
+    data = YAML.load(yaml_file)
+    if not {"train_a", "train_b"}.issubset(data):
+        raise ValueError("Dual classification dataset YAML must define 'train_a' and 'train_b'.")
+
+    def resolve(path_value: str | Path | None) -> Path | None:
+        if path_value is None:
+            return None
+        path = Path(path_value)
+        return (yaml_file.parent / path).resolve() if not path.is_absolute() else path
+
+    train_a = resolve(data.get("train_a"))
+    train_b = resolve(data.get("train_b"))
+    val_a = resolve(data.get("val_a"))
+    val_b = resolve(data.get("val_b"))
+    test_a = resolve(data.get("test_a"))
+    test_b = resolve(data.get("test_b"))
+
+    if not train_a or not train_b:
+        raise ValueError("Dual classification dataset must define both train_a and train_b.")
+
+    class_dirs_a = sorted([p.name for p in train_a.glob("*") if p.is_dir()])
+    class_dirs_b = sorted([p.name for p in train_b.glob("*") if p.is_dir()])
+    if class_dirs_a != class_dirs_b:
+        raise ValueError(
+            f"Class folders mismatch between train_a and train_b: {class_dirs_a} vs {class_dirs_b}"
+        )
+
+    names = data.get("names")
+    if names is None:
+        names = dict(enumerate(class_dirs_a))
+    elif isinstance(names, list):
+        names = dict(enumerate(names))
+    names = check_class_names(names)
+
+    nc = data.get("nc", len(names))
+    data.update(
+        {
+            "train": (str(train_a), str(train_b)),
+            "val": (str(val_a), str(val_b)) if val_a and val_b else None,
+            "test": (str(test_a), str(test_b)) if test_a and test_b else None,
+            "train_a": str(train_a),
+            "train_b": str(train_b),
+            "val_a": str(val_a) if val_a else None,
+            "val_b": str(val_b) if val_b else None,
+            "test_a": str(test_a) if test_a else None,
+            "test_b": str(test_b) if test_b else None,
+            "nc": nc,
+            "names": names,
+            "dual": True,
+        }
+    )
+    return data
+
+
 class HUBDatasetStats:
     """A class for generating HUB dataset JSON and `-hub` dataset directory.
 
